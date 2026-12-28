@@ -1,5 +1,11 @@
 # Changelog
 
+## to 0.12.0
+
+* Guard store reads and writes across concurrent threads and processes with atomic insert-if-absent password creation
+* Make X.509 CA serial reservation atomic and support Rational expiry timestamps on Ruby 3.1+ YAML::Store
+* Collapse multi-step PStore mutations into single transactions and memoize format list and default config
+
 ## to 0.11.0
 
 * Drop support for EOL Ruby versions (< 3.1)
