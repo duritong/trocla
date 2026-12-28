@@ -4,6 +4,7 @@
 
 * Guard store reads and writes across concurrent threads and processes with atomic insert-if-absent password creation
 * Make X.509 CA serial reservation atomic and support Rational expiry timestamps on Ruby 3.1+ YAML::Store
+* Add `Trocla::Crypt` with thread-safe pure-Ruby MD5/SHA256/SHA512 crypt support: Ruby 4.1+ removed `String#crypt`, and JRuby's `String#crypt` uses non-thread-safe libc `crypt(3)` (`string-crypt` is a native C extension without JRuby/Ruby <= 4.0 support, and `unix-crypt` is unmaintained)
 * Collapse multi-step PStore mutations into single transactions and memoize format list and default config
 
 ## to 0.11.0

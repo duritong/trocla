@@ -46,7 +46,7 @@ describe Trocla::Stores::Moneta do
 
       plain = shared.get_password('shared_login', 'plain')
       salt = hashes.first.split('$')[2]
-      expect(plain.crypt("$6$#{salt}")).to eq(hashes.first)
+      expect(Trocla::Crypt.sha512(plain, salt)).to eq(hashes.first)
       expect(results.map(&:last).uniq.size).to eq(8)
     end
 

@@ -1,5 +1,6 @@
 require 'trocla/version'
 require 'trocla/util'
+require 'trocla/crypt'
 require 'trocla/formats'
 require 'trocla/encryptions'
 require 'trocla/stores'
