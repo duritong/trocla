@@ -59,7 +59,6 @@ class Trocla::Formats::X509 < Trocla::Formats::Base
         ca_str = trocla.get_password(sign_with, 'x509')
         ca = OpenSSL::X509::Certificate.new(ca_str)
         cakey = OpenSSL::PKey::RSA.new(ca_str)
-        caserial = getserial(sign_with)
       rescue Exception => e
         raise "Value of #{sign_with} can't be loaded as CA: #{e.message}"
       end
@@ -73,12 +72,12 @@ class Trocla::Formats::X509 < Trocla::Formats::Base
       end
 
       begin
+        caserial = reserve_serial(sign_with)
         cert = mkcert(
           caserial, request.subject, ca, request.public_key, days,
           altnames, key_usages, name_constraints, become_ca
         )
         cert.sign(cakey, signature(hash))
-        addserial(sign_with, caserial)
       rescue Exception => e
         raise "Certificate #{subject} signing failed: #{e.message}"
       end
@@ -189,9 +188,22 @@ class Trocla::Formats::X509 < Trocla::Formats::Base
     end
   end
 
+  def reserve_serial(ca)
+    trocla.synchronize_store do
+      serials = all_serials(ca)
+      newser = Trocla::Util.random_str(20, 'hexadecimal').to_i(16)
+      newser = Trocla::Util.random_str(20, 'hexadecimal').to_i(16) while serials.include?(newser)
+      serials << newser
+      trocla.set_password("#{ca}_all_serials", 'plain', YAML.dump(serials))
+      newser
+    end
+  end
+
   def addserial(ca,serial)
-    serials = all_serials(ca) << serial
-    trocla.set_password("#{ca}_all_serials", 'plain', YAML.dump(serials))
+    trocla.synchronize_store do
+      serials = all_serials(ca) << serial
+      trocla.set_password("#{ca}_all_serials", 'plain', YAML.dump(serials))
+    end
   end
 
   def cert_key_usages

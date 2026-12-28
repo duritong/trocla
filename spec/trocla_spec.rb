@@ -203,7 +203,7 @@ describe "Trocla" do
       context 'on expensive flagged formats' do
         before(:each) do
           expect(Trocla::Formats).to receive(:[]).with('sleep').at_least(:once).and_return(Trocla::Formats::Sleep)
-          expect(Trocla::Formats::Sleep).to receive(:expensive?).at_least(:once).and_return(true)
+          allow(Trocla::Formats::Sleep).to receive(:expensive?).and_return(true)
           expect(Trocla::Formats).to receive(:available?).with('sleep').at_least(:once).and_return(true)
         end
         it 'should not overwrite a value if it takes longer' do
@@ -221,7 +221,7 @@ describe "Trocla" do
       context 'on inexpensive flagged formats' do
         before(:each) do
           expect(Trocla::Formats).to receive(:[]).with('sleep').at_least(:once).and_return(Trocla::Formats::Sleep)
-          expect(Trocla::Formats::Sleep).to receive(:expensive?).at_least(:once).and_return(false)
+          allow(Trocla::Formats::Sleep).to receive(:expensive?).and_return(false)
           expect(Trocla::Formats).to receive(:available?).with('sleep').at_least(:once).and_return(true)
         end
         it 'should not overwrite a value if it takes longer' do
@@ -230,10 +230,10 @@ describe "Trocla" do
           pwd1 = t1.value
           pwd2 = t2.value
           real_value = @trocla.password('threadpwd_inexp','sleep')
-          # as t2 finished first but the format is inexpensive it gets overwritten
-          expect(pwd1).not_to eql(pwd2)
+          # t2 finished first and atomic set_if_absent keeps it without overwriting
+          expect(pwd1).to eql(pwd2)
           expect(real_value).to eql(pwd1)
-          expect(real_value).not_to eql(pwd2)
+          expect(real_value).to eql(pwd2)
         end
       end
       context 'real world example' do

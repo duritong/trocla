@@ -1,3 +1,5 @@
+require 'monitor'
+
 # implements the default store behavior
 class Trocla::Store
   attr_reader :store_config, :trocla
@@ -5,6 +7,12 @@ class Trocla::Store
   def initialize(config, trocla)
     @store_config = config
     @trocla = trocla
+    @monitor = Monitor.new
+  end
+
+  # Re-entrant synchronization for atomic store mutations.
+  def synchronize(&block)
+    @monitor.synchronize(&block)
   end
 
   # closes the store
@@ -34,10 +42,33 @@ class Trocla::Store
   # This mechanism is expected to be
   # be implemented by the backend.
   def set(key, format, value, options = {})
-    if format == 'plain'
-      set_plain(key, value, options)
-    else
-      set_format(key, format, value, options)
+    synchronize do
+      if format == 'plain'
+        set_plain(key, value, options)
+      else
+        set_format(key, format, value, options)
+      end
+    end
+  end
+
+  # Atomically stores value for key & format only if absent (or expired).
+  # Returns [stored_or_existing_value, inserted_boolean].
+  def set_if_absent(key, format, value, options = {})
+    synchronize do
+      existing = get(key, format)
+      return [existing, false] unless existing.nil?
+
+      if format == 'plain'
+        existing_formats = formats(key)
+        if existing_formats.nil? || existing_formats.empty?
+          set_plain(key, value, options)
+        else
+          set_format(key, 'plain', value, options)
+        end
+      else
+        set_format(key, format, value, options)
+      end
+      [value, true]
     end
   end
 
@@ -47,7 +78,9 @@ class Trocla::Store
   # format => value # if everything is
   # deleted.
   def delete(key, format = nil)
-    format.nil? ? (delete_all(key) || {}) : delete_format(key, format)
+    synchronize do
+      format.nil? ? (delete_all(key) || {}) : delete_format(key, format)
+    end
   end
 
   # returns all formats for a key

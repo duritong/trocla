@@ -28,15 +28,18 @@ class Trocla::Formats
     end
   end
 
+  FORMATS_MUTEX = Mutex.new
+
   class << self
     def [](format)
-      formats[format.downcase]
+      key = format.downcase
+      FORMATS_MUTEX.synchronize { formats[key] }
     end
 
     def all
-      Dir[File.expand_path(
+      @all ||= Dir[File.expand_path(
         File.join(File.dirname(__FILE__), 'formats', '*.rb')
-      )].collect { |f| File.basename(f, '.rb').downcase }
+      )].collect { |f| File.basename(f, '.rb').downcase }.freeze
     end
 
     def available?(format)

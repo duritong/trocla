@@ -4,40 +4,48 @@ class Trocla::Stores::Memory < Trocla::Store
 
   def initialize(config, trocla)
     super(config, trocla)
-    @memory = Hash.new({})
+    @memory = {}
   end
 
   def get(key, format)
-    unless expired?(key)
-      memory[key][format]
-    else
-      delete_all(key)
-      nil
+    @monitor.synchronize do
+      if !expired?(key)
+        (h = memory[key]) ? h[format] : nil
+      else
+        delete_all(key)
+        nil
+      end
     end
   end
 
-  def set(key, format, value, options = {})
-    super(key, format, value, options)
-    set_expires(key, options['expires'])
-  end
-
   def formats(key)
-    memory[key].empty? ? nil : memory[key].keys
+    @monitor.synchronize do
+      if expired?(key)
+        delete_all(key)
+        return nil
+      end
+      h = memory[key]
+      (h.nil? || h.empty?) ? nil : h.keys
+    end
   end
 
   def search(key)
-    r = memory.keys.grep(/#{key}/)
-    r.empty? ? nil : r
+    @monitor.synchronize do
+      r = memory.keys.grep(/#{key}/)
+      r.empty? ? nil : r
+    end
   end
 
   private
 
-  def set_plain(key, value, _)
+  def set_plain(key, value, options)
     memory[key] = { 'plain' => value }
+    set_expires(key, options['expires'])
   end
 
-  def set_format(key, format, value, _)
-    memory[key].merge!({ format => value })
+  def set_format(key, format, value, options)
+    memory[key] = (memory[key] || {}).merge({ format => value })
+    set_expires(key, options['expires'])
   end
 
   def delete_all(key)
@@ -45,28 +53,33 @@ class Trocla::Stores::Memory < Trocla::Store
   end
 
   def delete_format(key, format)
-    old_val = (h = memory[key]).delete(format)
-    h.empty? ? memory.delete(key) : memory[key] = h
-    set_expires(key,nil)
+    return nil unless (h = memory[key])
+
+    old_val = h.delete(format)
+    if h.reject { |k, _| k == '_expires' || k == '_expires_at' }.empty?
+      memory.delete(key)
+    else
+      set_expires(key, nil)
+    end
     old_val
   end
 
-  private
-
   def set_expires(key, expires)
-    expires = memory[key]['_expires'] if expires.nil?
+    return unless (h = memory[key])
+
+    expires = h['_expires'] if expires.nil?
     if expires && expires > 0
-      memory[key]['_expires'] = expires
-      memory[key]['_expires_at'] = Time.now + expires
+      h['_expires'] = expires
+      h['_expires_at'] = Time.now + expires
     else
-      memory[key].delete('_expires')
-      memory[key].delete('_expires_at')
+      h.delete('_expires')
+      h.delete('_expires_at')
     end
   end
 
   def expired?(key)
-    memory.key?(key) &&
-      (a = memory[key]['_expires_at']).is_a?(Time) && \
+    (h = memory[key]) &&
+      (a = h['_expires_at']).is_a?(Time) &&
       (a < Time.now)
   end
 end

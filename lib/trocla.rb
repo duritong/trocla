@@ -7,12 +7,30 @@ require 'trocla/hooks'
 
 # Trocla class
 class Trocla
+  class << self
+    def default_config_template
+      @default_config_template ||= begin
+        require 'yaml'
+        file = File.expand_path(File.join(File.dirname(__FILE__), 'trocla', 'default_config.yaml'))
+        load_yaml(File.read(file))
+      end
+    end
+
+    def load_yaml(content)
+      require 'yaml'
+      YAML.respond_to?(:unsafe_load) ? YAML.unsafe_load(content) : YAML.load(content)
+    end
+  end
+
   def initialize(config_file = nil)
     if config_file
       @config_file = File.expand_path(config_file)
     elsif File.exist?(def_config_file = File.expand_path('~/.troclarc.yaml')) || File.exist?(def_config_file = File.expand_path('/etc/troclarc.yaml'))
       @config_file = def_config_file
     end
+    @format_cache = {}
+    @format_mutex = Mutex.new
+    @init_mutex = Monitor.new
   end
 
   def self.open(config_file = nil)
@@ -27,6 +45,7 @@ class Trocla
   end
 
   def password(key, format, options={})
+    options = options.dup
     # respect a default profile, but let the
     # profiles win over the default options
     options['profiles'] ||= config['options']['profiles']
@@ -39,22 +58,23 @@ class Trocla
       return password
     end
 
+    if format == 'plain'
+      raise "Password must be present as plaintext if you don't want a random password" unless options['random']
+
+      plain_pwd = Trocla::Util.random_str(options['length'].to_i, options['charset'])
+      pwd = self.formats('plain').format(plain_pwd, options)
+      return set_password_if_absent(key, 'plain', pwd, options)
+    end
+
     plain_pwd = get_password(key, 'plain', options)
     if options['random'] && plain_pwd.nil?
-      plain_pwd = Trocla::Util.random_str(options['length'].to_i, options['charset'])
-      set_password(key, 'plain', plain_pwd, options) unless format == 'plain'
+      candidate = Trocla::Util.random_str(options['length'].to_i, options['charset'])
+      plain_pwd = set_password_if_absent(key, 'plain', candidate, options.reject { |k, _| k == 'render' })
     elsif !options['random'] && plain_pwd.nil?
       raise "Password must be present as plaintext if you don't want a random password"
     end
     pwd = self.formats(format).format(plain_pwd, options)
-    # it's possible that meanwhile another thread/process was faster in
-    # formating the password. But we want todo that second lookup
-    # only for expensive formats
-    if self.formats(format).expensive?
-      get_password(key, format, options) || set_password(key, format, pwd, options)
-    else
-      set_password(key, format, pwd, options)
-    end
+    set_password_if_absent(key, format, pwd, options)
   end
 
   def get_password(key, format, options = {})
@@ -92,16 +112,26 @@ class Trocla
     render(false, store.search(key), options)
   end
 
+  def synchronize_store(&block)
+    store.synchronize(&block)
+  end
+
   def formats(format)
-    (@format_cache ||= {})[format] ||= Trocla::Formats[format].new(self)
+    @format_cache[format] || @format_mutex.synchronize do
+      @format_cache[format] ||= Trocla::Formats[format].new(self)
+    end
   end
 
   def encryption
-    @encryption ||= Trocla::Encryptions[config['encryption']].new(config['encryption_options'], self)
+    @encryption || @init_mutex.synchronize do
+      @encryption ||= Trocla::Encryptions[config['encryption']].new(config['encryption_options'], self)
+    end
   end
 
   def config
-    @config ||= read_config
+    @config || @init_mutex.synchronize do
+      @config ||= read_config
+    end
   end
 
   def close
@@ -110,8 +140,20 @@ class Trocla
 
   private
 
+  def set_password_if_absent(key, format, password, options = {})
+    stored, inserted = store.set_if_absent(key, format, encrypt(password), options)
+    if inserted
+      hooks_runner.run('set', key, format, options)
+      render(format, password, options)
+    else
+      render(format, decrypt(stored), options)
+    end
+  end
+
   def store
-    @store ||= build_store
+    @store || @init_mutex.synchronize do
+      @store ||= build_store
+    end
   end
 
   def build_store
@@ -126,8 +168,8 @@ class Trocla
   end
 
   def hooks_runner
-    @hooks_runner ||= begin
-      Trocla::Hooks::Runner.new(self)
+    @hooks_runner || @init_mutex.synchronize do
+      @hooks_runner ||= Trocla::Hooks::Runner.new(self)
     end
   end
 
@@ -137,7 +179,7 @@ class Trocla
     else
       raise "Configfile #{@config_file} does not exist!" unless File.exist?(@config_file)
 
-      c = default_config.merge(YAML.load(File.read(@config_file)))
+      c = default_config.merge(self.class.load_yaml(File.read(@config_file)))
       c['profiles'] = default_config['profiles'].merge(c['profiles'])
       # migrate all options to new store options
       # TODO: remove workaround in 0.3.0
@@ -167,8 +209,7 @@ class Trocla
   end
 
   def default_config
-    require 'yaml'
-    YAML.load(File.read(File.expand_path(File.join(File.dirname(__FILE__), 'trocla', 'default_config.yaml'))))
+    Marshal.load(Marshal.dump(self.class.default_config_template))
   end
 
   def merge_profiles(profiles)
